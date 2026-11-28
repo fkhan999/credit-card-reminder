@@ -1,6 +1,9 @@
 package com.ccreminder.app.ui.payments
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -31,6 +35,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,9 +61,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.ccreminder.app.notifications.BillNotificationHelper
 import com.ccreminder.app.data.model.JsonHelpers.asObjectOrNull
 import com.ccreminder.app.data.model.JsonHelpers.boolVal
 import com.ccreminder.app.data.model.JsonHelpers.doubleVal
@@ -79,6 +90,7 @@ import com.ccreminder.app.ui.theme.AmberContainer
 import com.ccreminder.app.ui.theme.AmberWarning
 import com.ccreminder.app.ui.theme.EmeraldContainer
 import com.ccreminder.app.ui.theme.EmeraldSuccess
+import com.ccreminder.app.ui.theme.IndigoPrimary
 import com.google.gson.JsonObject
 import kotlinx.coroutines.launch
 import java.util.Calendar
@@ -117,6 +129,7 @@ private fun ActivePaymentsTab(
     apiClient: ApiClient,
     snackbarHostState: SnackbarHostState
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var payments by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var cards by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
@@ -126,6 +139,7 @@ private fun ActivePaymentsTab(
     var error by remember { mutableStateOf<String?>(null) }
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var markingPaidPayment by remember { mutableStateOf<JsonObject?>(null) }
     var editingPayment by remember { mutableStateOf<JsonObject?>(null) }
     var deletingPayment by remember { mutableStateOf<JsonObject?>(null) }
 
@@ -134,7 +148,10 @@ private fun ActivePaymentsTab(
             isLoading = true
             error = null
             when (val res = apiClient.safeCall { it.getPayments() }) {
-                is ApiResult.Success -> payments = res.data.extractObjectList("payments")
+                is ApiResult.Success -> {
+                    payments = res.data.extractObjectList("payments")
+                    BillNotificationHelper.notifyUnpaidBills(context, payments)
+                }
                 is ApiResult.Error -> error = res.message
             }
             if (cards.isEmpty()) {
@@ -237,24 +254,7 @@ private fun ActivePaymentsTab(
                                     }
                                 }
                             },
-                            onMarkPaid = {
-                                val id = p.extractId("payment_id", "paymentId")
-                                val amt = p.doubleVal("amount")
-                                scope.launch {
-                                    if (id.isNullOrBlank()) {
-                                        snackbarHostState.showSnackbar("Payment ID missing")
-                                        return@launch
-                                    }
-                                    val req = PaymentUpdateRequest(isPaid = true, paidAmount = amt)
-                                    when (val res = apiClient.safeCall { it.updatePayment(id, req) }) {
-                                        is ApiResult.Success -> {
-                                            snackbarHostState.showSnackbar("Marked as paid")
-                                            loadData()
-                                        }
-                                        is ApiResult.Error -> snackbarHostState.showSnackbar(res.message)
-                                    }
-                                }
-                            },
+                            onMarkPaid = { markingPaidPayment = p },
                             onEdit = { editingPayment = p },
                             onDelete = { deletingPayment = p }
                         )
@@ -274,6 +274,32 @@ private fun ActivePaymentsTab(
                         is ApiResult.Success -> {
                             showCreateDialog = false
                             snackbarHostState.showSnackbar("Payment created")
+                            loadData()
+                        }
+                        is ApiResult.Error -> snackbarHostState.showSnackbar(res.message)
+                    }
+                }
+            }
+        )
+    }
+
+    markingPaidPayment?.let { p ->
+        MarkPaidDialog(
+            payment = p,
+            onDismiss = { markingPaidPayment = null },
+            onSubmit = { paidAmt ->
+                val id = p.extractId("payment_id", "paymentId")
+                scope.launch {
+                    if (id.isNullOrBlank()) {
+                        markingPaidPayment = null
+                        snackbarHostState.showSnackbar("Payment ID missing")
+                        return@launch
+                    }
+                    val req = PaymentUpdateRequest(isPaid = true, paidAmount = paidAmt)
+                    when (val res = apiClient.safeCall { it.updatePayment(id, req) }) {
+                        is ApiResult.Success -> {
+                            markingPaidPayment = null
+                            snackbarHostState.showSnackbar("Marked as paid")
                             loadData()
                         }
                         is ApiResult.Error -> snackbarHostState.showSnackbar(res.message)
@@ -534,35 +560,94 @@ private fun OldPaymentsTab(apiClient: ApiClient) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PaymentAnalyticsTab(apiClient: ApiClient) {
     val scope = rememberCoroutineScope()
     var months by remember { mutableIntStateOf(12) }
+    var cards by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
+    var selectedCardId by remember { mutableStateOf<String?>(null) }
+    var selectedCardLabel by remember { mutableStateOf("All Cards") }
+    var cardDropdownExpanded by remember { mutableStateOf(false) }
+
     var analyticsData by remember { mutableStateOf<JsonObject?>(null) }
+    var analyticsList by remember { mutableStateOf<List<JsonObject>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val cardsRes = apiClient.safeCall { it.getCards() }
+        if (cardsRes is ApiResult.Success) {
+            cards = cardsRes.data.extractObjectList("cards")
+        }
+    }
 
     fun load() {
         scope.launch {
             isLoading = true
             error = null
-            when (val res = apiClient.safeCall { it.getPaymentAnalytics(months = months) }) {
-                is ApiResult.Success -> analyticsData = res.data.asObjectOrNull()
+            when (val res = apiClient.safeCall { it.getPaymentAnalytics(cardId = selectedCardId, months = months) }) {
+                is ApiResult.Success -> {
+                    analyticsData = res.data.asObjectOrNull()
+                    analyticsList = res.data.extractObjectList("monthly", "monthly_totals", "breakdown", "by_month", "trend", "data")
+                }
                 is ApiResult.Error -> error = res.message
             }
             isLoading = false
         }
     }
 
-    LaunchedEffect(months) { load() }
+    LaunchedEffect(months, selectedCardId) { load() }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             listOf(3, 6, 12, 24).forEach { m ->
-                if (months == m) {
-                    Button(onClick = { months = m }) { Text("${m}M") }
-                } else {
-                    OutlinedButton(onClick = { months = m }) { Text("${m}M") }
+                FilterChip(
+                    selected = months == m,
+                    onClick = { months = m },
+                    label = { Text("${m}M") }
+                )
+            }
+        }
+
+        if (cards.isNotEmpty()) {
+            ExposedDropdownMenuBox(
+                expanded = cardDropdownExpanded,
+                onExpandedChange = { cardDropdownExpanded = !cardDropdownExpanded }
+            ) {
+                OutlinedTextField(
+                    value = selectedCardLabel,
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("Filter by Card") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(cardDropdownExpanded) },
+                    modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable).fillMaxWidth()
+                )
+                ExposedDropdownMenu(expanded = cardDropdownExpanded, onDismissRequest = { cardDropdownExpanded = false }) {
+                    DropdownMenuItem(
+                        text = { Text("All Cards") },
+                        onClick = {
+                            selectedCardId = null
+                            selectedCardLabel = "All Cards"
+                            cardDropdownExpanded = false
+                        }
+                    )
+                    cards.forEach { c ->
+                        val id = c.extractId("card_id", "cardId") ?: ""
+                        val label = "${c.str("bank_name") ?: "Card"} •••• ${c.str("last4") ?: ""}"
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                selectedCardId = id.ifBlank { null }
+                                selectedCardLabel = label
+                                cardDropdownExpanded = false
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -571,50 +656,183 @@ private fun PaymentAnalyticsTab(apiClient: ApiClient) {
 
         when {
             isLoading -> LoadingState("Loading analytics...")
-            analyticsData == null -> EmptyState("No analytics data", "Analytics will appear once you have payment records.")
+            analyticsData == null && analyticsList.isEmpty() ->
+                EmptyState("No analytics data", "Analytics will appear once you have payment records.")
             else -> {
-                val data = analyticsData!!
-                val totalSpend = data.doubleVal("total_spend", "total_amount", "total")
-                val totalPaid = data.doubleVal("total_paid", "paid")
-                val monthly = data.extractObjectList("monthly", "monthly_totals", "breakdown", "by_month")
-                val maxMonth = monthly.maxOfOrNull { it.doubleVal("total", "amount", "spend") ?: 0.0 }?.coerceAtLeast(1.0) ?: 1.0
+                val data = analyticsData
+                val monthly = if (analyticsList.isNotEmpty()) analyticsList
+                else data?.extractObjectList("monthly", "monthly_totals", "breakdown", "by_month", "trend") ?: emptyList()
+                val byCard = data?.extractObjectList("by_card", "card_breakdown", "cards") ?: emptyList()
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Card(modifier = Modifier.weight(1f)) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text("Total Spend", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                totalSpend?.let { String.format(Locale.getDefault(), "₹%,.0f", it) } ?: "—",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                    Card(modifier = Modifier.weight(1f)) {
-                        Column(Modifier.padding(14.dp)) {
-                            Text("Total Paid", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(
-                                totalPaid?.let { String.format(Locale.getDefault(), "₹%,.0f", it) } ?: "—",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = EmeraldSuccess
-                            )
-                        }
-                    }
-                }
+                val totalSpend = data?.doubleVal("total_spend", "total_billed", "total_amount", "total")
+                    ?: monthly.sumOf { it.doubleVal("total", "amount", "spend", "billed") ?: 0.0 }
+                val totalPaid = data?.doubleVal("total_paid", "paid")
+                    ?: monthly.sumOf { it.doubleVal("paid", "paid_amount") ?: 0.0 }
+                val outstanding = (totalSpend - totalPaid).coerceAtLeast(0.0)
+                val paidRatio = if (totalSpend > 0) (totalPaid / totalSpend).toFloat().coerceIn(0f, 1f) else 0f
 
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(monthly) { row ->
-                        val label = row.str("label", "month", "period") ?: "Period"
-                        val amt = row.doubleVal("total", "amount", "spend") ?: 0.0
-                        val progress = (amt / maxMonth).toFloat().coerceIn(0f, 1f)
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                    Text(String.format(Locale.getDefault(), "₹%,.0f", amt), style = MaterialTheme.typography.bodyMedium)
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Card(
+                                modifier = Modifier.weight(1f),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                            ) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text("Total Billed", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        String.format(Locale.getDefault(), "₹%,.0f", totalSpend),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(8.dp))
+                            }
+                            Card(
+                                modifier = Modifier.weight(1f),
+                                colors = CardDefaults.cardColors(containerColor = EmeraldContainer)
+                            ) {
+                                Column(Modifier.padding(14.dp)) {
+                                    Text("Total Paid", style = MaterialTheme.typography.labelMedium, color = EmeraldSuccess)
+                                    Text(
+                                        String.format(Locale.getDefault(), "₹%,.0f", totalPaid),
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EmeraldSuccess
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item {
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(
+                                        "Payment Completion (${(paidRatio * 100).toInt()}%)",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        String.format(Locale.getDefault(), "Due: ₹%,.0f", outstanding),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = AmberWarning
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { paidRatio },
+                                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                                    color = EmeraldSuccess
+                                )
+                            }
+                        }
+                    }
+
+                    if (monthly.isNotEmpty()) {
+                        item {
+                            val maxVal = monthly.maxOfOrNull {
+                                maxOf(
+                                    it.doubleVal("total", "amount", "spend", "billed") ?: 0.0,
+                                    it.doubleVal("paid", "paid_amount") ?: 0.0
+                                )
+                            }?.coerceAtLeast(1.0) ?: 1.0
+
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Monthly Trend", style = MaterialTheme.typography.titleMedium)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.size(8.dp).clip(CircleShape).background(IndigoPrimary))
+                                                Text("Billed", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Box(Modifier.size(8.dp).clip(CircleShape).background(EmeraldSuccess))
+                                                Text("Paid", style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                    }
+
+                                    Canvas(modifier = Modifier.fillMaxWidth().height(160.dp)) {
+                                        val count = monthly.size.coerceAtLeast(1)
+                                        val groupWidth = size.width / count
+                                        val barWidth = (groupWidth * 0.28f).coerceIn(6.dp.toPx(), 22.dp.toPx())
+                                        val gap = 3.dp.toPx()
+
+                                        monthly.forEachIndexed { idx, row ->
+                                            val billed = (row.doubleVal("total", "amount", "spend", "billed") ?: 0.0) / maxVal
+                                            val paid = (row.doubleVal("paid", "paid_amount") ?: 0.0) / maxVal
+                                            val centerX = idx * groupWidth + groupWidth / 2f
+
+                                            val billedH = (billed * size.height).toFloat().coerceAtLeast(4f)
+                                            drawRoundRect(
+                                                color = IndigoPrimary,
+                                                topLeft = Offset(centerX - barWidth - gap / 2f, size.height - billedH),
+                                                size = Size(barWidth, billedH),
+                                                cornerRadius = CornerRadius(6f, 6f)
+                                            )
+
+                                            val paidH = (paid * size.height).toFloat().coerceAtLeast(if (paid > 0) 4f else 0f)
+                                            if (paidH > 0f) {
+                                                drawRoundRect(
+                                                    color = EmeraldSuccess,
+                                                    topLeft = Offset(centerX + gap / 2f, size.height - paidH),
+                                                    size = Size(barWidth, paidH),
+                                                    cornerRadius = CornerRadius(6f, 6f)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                                        monthly.takeLast(6).forEach { row ->
+                                            val lbl = (row.str("label", "month", "period") ?: "").take(6)
+                                            Text(lbl, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        items(monthly) { row ->
+                            val label = row.str("label", "month", "period") ?: "Period"
+                            val billed = row.doubleVal("total", "amount", "spend", "billed") ?: 0.0
+                            val paid = row.doubleVal("paid", "paid_amount") ?: 0.0
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(String.format(Locale.getDefault(), "Billed: ₹%,.0f", billed), style = MaterialTheme.typography.bodyMedium)
+                                        if (paid > 0) {
+                                            Text(
+                                                String.format(Locale.getDefault(), "Paid: ₹%,.0f", paid),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = EmeraldSuccess
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (byCard.isNotEmpty()) {
+                        item { Text("By Card", style = MaterialTheme.typography.titleMedium) }
+                        items(byCard) { c ->
+                            val name = "${c.str("bank_name", "bank") ?: "Card"} •••• ${c.str("last4") ?: ""}"
+                            val amt = c.doubleVal("total", "total_spend", "amount") ?: 0.0
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp).fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(String.format(Locale.getDefault(), "₹%,.0f", amt), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
@@ -622,6 +840,65 @@ private fun PaymentAnalyticsTab(apiClient: ApiClient) {
             }
         }
     }
+}
+
+@Composable
+private fun MarkPaidDialog(
+    payment: JsonObject,
+    onDismiss: () -> Unit,
+    onSubmit: (Double) -> Unit
+) {
+    val bank = payment.str("bank_name", "bank") ?: "Card"
+    val last4 = payment.str("last4") ?: "••••"
+    val fullAmount = payment.doubleVal("amount")
+    val minDue = payment.doubleVal("min_due")
+    val initialAmount = fullAmount ?: minDue ?: 0.0
+
+    var paidAmountText by remember { mutableStateOf(if (initialAmount > 0) initialAmount.toString() else "") }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Mark Paid • $bank •••• $last4") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (error != null) {
+                    Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                OutlinedTextField(
+                    value = paidAmountText,
+                    onValueChange = { paidAmountText = it; error = null },
+                    label = { Text("Paid Amount (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (fullAmount != null) {
+                        OutlinedButton(onClick = { paidAmountText = fullAmount.toString(); error = null }) {
+                            Text("Full ₹${fullAmount.toInt()}")
+                        }
+                    }
+                    if (minDue != null) {
+                        OutlinedButton(onClick = { paidAmountText = minDue.toString(); error = null }) {
+                            Text("Min ₹${minDue.toInt()}")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                val value = paidAmountText.trim().toDoubleOrNull()
+                if (value == null || value < 0) {
+                    error = "Enter a valid paid amount"
+                    return@Button
+                }
+                onSubmit(value)
+            }) { Text("Confirm Paid") }
+        },
+        dismissButton = { OutlinedButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
