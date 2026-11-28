@@ -1,5 +1,6 @@
 package com.ccreminder.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -33,10 +34,13 @@ import com.ccreminder.app.ui.settings.SettingsScreen
 import com.ccreminder.app.ui.theme.CcReminderTheme
 
 class MainActivity : ComponentActivity() {
+    private lateinit var apiClient: ApiClient
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val apiClient = (application as CcReminderApp).apiClient
+        apiClient = (application as CcReminderApp).apiClient
+        intent?.data?.let { apiClient.handleAuthDeepLink(it) }
 
         setContent {
             CcReminderTheme {
@@ -56,6 +60,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { apiClient.handleAuthDeepLink(it) }
     }
 }
 

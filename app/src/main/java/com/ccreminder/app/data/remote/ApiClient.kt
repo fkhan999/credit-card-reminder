@@ -35,7 +35,11 @@ class ApiClient(context: Context) {
     private val _hasConfiguredBaseUrl = MutableStateFlow(prefs.contains(KEY_BASE_URL))
     val hasConfiguredBaseUrl: StateFlow<Boolean> = _hasConfiguredBaseUrl.asStateFlow()
 
-    private val _isAuthenticated = MutableStateFlow(cookieJar.hasSessionCookies())
+    private var bearerToken: String? = prefs.getString(KEY_BEARER_TOKEN, null)
+
+    private val _isAuthenticated = MutableStateFlow(
+        cookieJar.hasSessionCookies() || !bearerToken.isNullOrBlank()
+    )
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
     @Volatile
@@ -56,8 +60,45 @@ class ApiClient(context: Context) {
     fun setAuthenticated(authenticated: Boolean) {
         _isAuthenticated.value = authenticated
         if (!authenticated) {
+            bearerToken = null
+            prefs.edit().remove(KEY_BEARER_TOKEN).apply()
             cookieJar.clear()
         }
+    }
+
+    /**
+     * Handles OAuth deep-link callbacks like:
+     *   ccreminder://auth?token=<jwt>
+     *   ccreminder://auth?session=<cookie_value>&cookie_name=session
+     */
+    fun handleAuthDeepLink(uri: android.net.Uri): Boolean {
+        if (uri.scheme != "ccreminder" || uri.host != "auth") return false
+        val token = uri.getQueryParameter("token") ?: uri.getQueryParameter("access_token")
+        if (!token.isNullOrBlank()) {
+            bearerToken = token
+            prefs.edit().putString(KEY_BEARER_TOKEN, token).apply()
+            _isAuthenticated.value = true
+            return true
+        }
+        val session = uri.getQueryParameter("session") ?: uri.getQueryParameter("cookie")
+        if (!session.isNullOrBlank()) {
+            val cookieName = uri.getQueryParameter("cookie_name") ?: "session"
+            val host = runCatching { okhttp3.HttpUrl.Builder().scheme("https").host(
+                android.net.Uri.parse(_baseUrl.value).host ?: "localhost"
+            ).build() }.getOrNull()
+            if (host != null) {
+                val cookie = okhttp3.Cookie.Builder()
+                    .name(cookieName)
+                    .value(session)
+                    .domain(host.host)
+                    .path("/")
+                    .build()
+                cookieJar.saveFromResponse(host, listOf(cookie))
+            }
+            _isAuthenticated.value = true
+            return true
+        }
+        return false
     }
 
     private fun loadBaseUrl(): String {
@@ -74,10 +115,12 @@ class ApiClient(context: Context) {
         val client = OkHttpClient.Builder()
             .cookieJar(cookieJar)
             .addInterceptor { chain ->
-                val req = chain.request().newBuilder()
+                val builder = chain.request().newBuilder()
                     .header("Accept", "application/json")
-                    .build()
-                chain.proceed(req)
+                bearerToken?.takeIf { it.isNotBlank() }?.let {
+                    builder.header("Authorization", "Bearer $it")
+                }
+                chain.proceed(builder.build())
             }
             .addInterceptor(logging)
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -152,6 +195,7 @@ class ApiClient(context: Context) {
     companion object {
         private const val PREFS_NAME = "cc_reminder_prefs"
         private const val KEY_BASE_URL = "api_base_url"
+        private const val KEY_BEARER_TOKEN = "auth_bearer_token"
 
         fun normalizeUrl(raw: String): String? {
             val trimmed = raw.trim()

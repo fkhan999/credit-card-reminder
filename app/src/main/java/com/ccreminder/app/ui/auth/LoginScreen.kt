@@ -2,6 +2,7 @@ package com.ccreminder.app.ui.auth
 
 import android.content.Intent
 import android.net.Uri
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -201,9 +202,15 @@ fun LoginScreen(
                     OutlinedButton(
                         onClick = {
                             if (showServerField) apiClient.updateBaseUrl(serverUrl)
-                            val ssoUrl = "${apiClient.baseUrl.value}login/google"
+                            val ssoUrl = "${apiClient.baseUrl.value}login/google?redirect_uri=${Uri.encode("ccreminder://auth")}"
+                            val uri = Uri.parse(ssoUrl)
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ssoUrl)))
+                                CustomTabsIntent.Builder()
+                                    .setShowTitle(true)
+                                    .build()
+                                    .launchUrl(context, uri)
+                            }.recoverCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, uri))
                             }.onFailure {
                                 errorMessage = "Unable to open browser for Google SSO"
                             }
