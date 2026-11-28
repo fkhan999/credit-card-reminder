@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Credit card body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M28,36 L76,36 C79.3,36 82,38.7 82,42 L82,68 C82,71.3 79.3,74 76,74 L28,74 C24.7,74 22,71.3 22,68 L22,42 C22,38.7 24.7,36 28,36 Z" />
+
+    <!-- Magnetic stripe -->
+    <path
+        android:fillColor="#1E40AF"
+        android:pathData="M22,44 L82,44 L82,51 L22,51 Z" />
+
+    <!-- EMV chip -->
+    <path
+        android:fillColor="#FBBF24"
+        android:pathData="M30,57 L40,57 C41.1,57 42,57.9 42,59 L42,65 C42,66.1 41.1,67 40,67 L30,67 C28.9,67 28,66.1 28,65 L28,59 C28,57.9 28.9,57 30,57 Z" />
+
+    <!-- Card digits lines -->
+    <path
+        android:fillColor="#94A3B8"
+        android:pathData="M48,61 L74,61 L74,64 L48,64 Z" />
+
+    <!-- Reminder check badge -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M78,36 m-11,0 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M73,36 L76.5,39.5 L83.5,32.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2.6" />
+</vector>
