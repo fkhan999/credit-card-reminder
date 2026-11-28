@@ -1,6 +1,7 @@
 package com.ccreminder.app.notifications
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -89,7 +90,9 @@ object BillNotificationHelper {
         return true
     }
 
+    @SuppressLint("MissingPermission")
     private fun showNotification(context: Context, id: Int, title: String, body: String) {
+        if (!hasPermission(context)) return
         createChannel(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
