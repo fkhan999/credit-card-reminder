@@ -89,6 +89,20 @@ object JsonHelpers {
         return null
     }
 
+    fun JsonObject.extractId(vararg extraKeys: String): String? {
+        val keys = extraKeys.toList() + listOf("_id", "id", "payment_id", "card_id")
+        for (k in keys) {
+            val v = get(k) ?: continue
+            if (v.isJsonNull) continue
+            if (v.isJsonPrimitive) return v.asString
+            if (v.isJsonObject) {
+                val oid = v.asJsonObject.get("\$oid")
+                if (oid != null && oid.isJsonPrimitive) return oid.asString
+            }
+        }
+        return null
+    }
+
     fun JsonObject.intVal(vararg keys: String): Int? {
         for (k in keys) {
             val v = get(k)

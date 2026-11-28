@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import com.ccreminder.app.data.model.JsonHelpers.asObjectOrNull
 import com.ccreminder.app.data.model.JsonHelpers.boolVal
 import com.ccreminder.app.data.model.JsonHelpers.doubleVal
+import com.ccreminder.app.data.model.JsonHelpers.extractId
 import com.ccreminder.app.data.model.JsonHelpers.extractObjectList
 import com.ccreminder.app.data.model.JsonHelpers.intVal
 import com.ccreminder.app.data.model.JsonHelpers.str
@@ -217,12 +218,16 @@ private fun ActivePaymentsTab(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(payments, key = { it.str("_id", "id") ?: it.hashCode().toString() }) { p ->
+                    items(payments, key = { it.extractId("payment_id") ?: it.hashCode().toString() }) { p ->
                         PaymentCardItem(
                             payment = p,
                             onFetchBill = {
-                                val id = p.str("_id", "id") ?: return@PaymentCardItem
+                                val id = p.extractId("payment_id", "paymentId")
                                 scope.launch {
+                                    if (id.isNullOrBlank()) {
+                                        snackbarHostState.showSnackbar("Payment ID missing")
+                                        return@launch
+                                    }
                                     when (val res = apiClient.safeCall { it.fetchBillForPayment(id) }) {
                                         is ApiResult.Success -> {
                                             snackbarHostState.showSnackbar("Bill fetched")
@@ -233,9 +238,13 @@ private fun ActivePaymentsTab(
                                 }
                             },
                             onMarkPaid = {
-                                val id = p.str("_id", "id") ?: return@PaymentCardItem
+                                val id = p.extractId("payment_id", "paymentId")
                                 val amt = p.doubleVal("amount")
                                 scope.launch {
+                                    if (id.isNullOrBlank()) {
+                                        snackbarHostState.showSnackbar("Payment ID missing")
+                                        return@launch
+                                    }
                                     val req = PaymentUpdateRequest(isPaid = true, paidAmount = amt)
                                     when (val res = apiClient.safeCall { it.updatePayment(id, req) }) {
                                         is ApiResult.Success -> {
@@ -279,8 +288,13 @@ private fun ActivePaymentsTab(
             payment = p,
             onDismiss = { editingPayment = null },
             onSubmit = { req ->
-                val id = p.str("_id", "id") ?: return@EditPaymentDialog
+                val id = p.extractId("payment_id", "paymentId")
                 scope.launch {
+                    if (id.isNullOrBlank()) {
+                        editingPayment = null
+                        snackbarHostState.showSnackbar("Payment ID missing")
+                        return@launch
+                    }
                     when (val res = apiClient.safeCall { it.updatePayment(id, req) }) {
                         is ApiResult.Success -> {
                             editingPayment = null
@@ -299,8 +313,13 @@ private fun ActivePaymentsTab(
             title = "Delete Payment",
             message = "Permanently delete this payment record?",
             onConfirm = {
-                val id = p.str("_id", "id") ?: return@ConfirmDeleteDialog
+                val id = p.extractId("payment_id", "paymentId")
                 scope.launch {
+                    if (id.isNullOrBlank()) {
+                        deletingPayment = null
+                        snackbarHostState.showSnackbar("Payment ID missing")
+                        return@launch
+                    }
                     when (val res = apiClient.safeCall { it.deletePayment(id) }) {
                         is ApiResult.Success -> {
                             deletingPayment = null

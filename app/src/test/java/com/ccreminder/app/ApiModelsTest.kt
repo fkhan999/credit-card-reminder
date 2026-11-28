@@ -2,6 +2,7 @@ package com.ccreminder.app
 
 import com.ccreminder.app.data.model.JsonHelpers.boolVal
 import com.ccreminder.app.data.model.JsonHelpers.doubleVal
+import com.ccreminder.app.data.model.JsonHelpers.extractId
 import com.ccreminder.app.data.model.JsonHelpers.extractObjectList
 import com.ccreminder.app.data.model.JsonHelpers.intVal
 import com.ccreminder.app.data.model.JsonHelpers.str
@@ -39,5 +40,17 @@ class ApiModelsTest {
         val obj = JsonParser.parseString("""{"title":null}""").asJsonObject
         assertNull(obj.str("title"))
         assertNull(obj.intVal("missing"))
+    }
+
+    @Test
+    fun extractId_handlesStringAndMongoOid() {
+        val strObj = JsonParser.parseString("""{"_id":"abc123"}""").asJsonObject
+        assertEquals("abc123", strObj.extractId())
+
+        val oidObj = JsonParser.parseString("""{"_id":{"${"$"}oid":"507f1f77bcf86cd799439011"}}""").asJsonObject
+        assertEquals("507f1f77bcf86cd799439011", oidObj.extractId())
+
+        val paymentIdObj = JsonParser.parseString("""{"payment_id":"pay_42"}""").asJsonObject
+        assertEquals("pay_42", paymentIdObj.extractId("payment_id"))
     }
 }

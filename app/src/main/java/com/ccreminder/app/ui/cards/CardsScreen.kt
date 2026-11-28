@@ -51,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.ccreminder.app.data.model.CardRequest
 import com.ccreminder.app.data.model.JsonHelpers.asObjectOrNull
+import com.ccreminder.app.data.model.JsonHelpers.extractId
 import com.ccreminder.app.data.model.JsonHelpers.extractObjectList
 import com.ccreminder.app.data.model.JsonHelpers.intVal
 import com.ccreminder.app.data.model.JsonHelpers.str
@@ -130,7 +131,7 @@ private fun CardsListTab(apiClient: ApiClient, snackbarHostState: SnackbarHostSt
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(cards, key = { it.str("_id", "id") ?: it.hashCode().toString() }) { c ->
+                    items(cards, key = { it.extractId("card_id") ?: it.hashCode().toString() }) { c ->
                         val bank = c.str("bank_name") ?: "Bank"
                         val last4 = c.str("last4") ?: "••••"
                         val billDay = c.intVal("bill_day") ?: 0
@@ -195,8 +196,13 @@ private fun CardsListTab(apiClient: ApiClient, snackbarHostState: SnackbarHostSt
             title = "Delete Card",
             message = "Delete ${card.str("bank_name") ?: "this card"} •••• ${card.str("last4") ?: ""}?",
             onConfirm = {
-                val id = card.str("_id", "id") ?: return@ConfirmDeleteDialog
+                val id = card.extractId("card_id", "cardId")
                 scope.launch {
+                    if (id.isNullOrBlank()) {
+                        deletingCard = null
+                        snackbarHostState.showSnackbar("Card ID missing")
+                        return@launch
+                    }
                     when (val res = apiClient.safeCall { it.deleteCard(id) }) {
                         is ApiResult.Success -> {
                             deletingCard = null
