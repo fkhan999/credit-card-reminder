@@ -61,14 +61,18 @@ fun LoginScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentUrl by apiClient.baseUrl.collectAsState()
+    val deepLinkError by apiClient.authError.collectAsState()
 
     var serverUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
     var showServerField by remember { mutableStateOf(false) }
+    var showPasswordLogin by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val displayedError = errorMessage ?: deepLinkError
 
     Scaffold { padding ->
         Column(
@@ -89,7 +93,7 @@ fun LoginScreen(
             Spacer(Modifier.height(12.dp))
             Text("CC Reminder", style = MaterialTheme.typography.headlineMedium)
             Text(
-                "Sign in to sync your cards, bills, travel & planner",
+                "Sign in with Google SSO to sync your cards & bills",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -104,104 +108,18 @@ fun LoginScreen(
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (errorMessage != null) {
-                        ErrorBanner(message = errorMessage!!)
-                    }
-
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it; errorMessage = null },
-                        label = { Text("Username") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
-                    )
-
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; errorMessage = null },
-                        label = { Text("Password") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done
-                        ),
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = "Toggle password"
-                                )
-                            }
-                        }
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { showServerField = !showServerField }) {
-                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(4.dp))
-                            Text(if (showServerField) "Hide Server URL" else "Server URL")
-                        }
-                    }
-
-                    if (showServerField) {
-                        OutlinedTextField(
-                            value = serverUrl,
-                            onValueChange = { serverUrl = it },
-                            label = { Text("Backend Base URL") },
-                            placeholder = { Text("https://your-fastapi-server.com") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                    if (displayedError != null) {
+                        ErrorBanner(message = displayedError)
                     }
 
                     Button(
                         onClick = {
-                            if (username.isBlank() || password.isBlank()) {
-                                errorMessage = "Username and password are required"
-                                return@Button
-                            }
+                            apiClient.clearAuthError()
+                            errorMessage = null
                             if (showServerField && !apiClient.updateBaseUrl(serverUrl)) {
                                 errorMessage = "Please enter a valid server URL"
                                 return@Button
                             }
-                            isLoading = true
-                            errorMessage = null
-                            scope.launch {
-                                when (val res = apiClient.safeCall { it.login(username.trim(), password) }) {
-                                    is ApiResult.Success -> {
-                                        apiClient.setAuthenticated(true)
-                                        isLoading = false
-                                        onLoginSuccess()
-                                    }
-                                    is ApiResult.Error -> {
-                                        isLoading = false
-                                        errorMessage = res.message
-                                    }
-                                }
-                            }
-                        },
-                        enabled = !isLoading,
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        if (isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Sign In")
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-                    OutlinedButton(
-                        onClick = {
-                            if (showServerField) apiClient.updateBaseUrl(serverUrl)
                             val ssoUrl = "${apiClient.baseUrl.value}login/google?redirect_uri=${Uri.encode("ccreminder://auth")}"
                             val uri = Uri.parse(ssoUrl)
                             runCatching {
@@ -215,9 +133,105 @@ fun LoginScreen(
                                 errorMessage = "Unable to open browser for Google SSO"
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                        modifier = Modifier.fillMaxWidth().height(50.dp)
                     ) {
                         Text("Continue with Google SSO")
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = { showServerField = !showServerField }) {
+                            Icon(Icons.Outlined.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text(if (showServerField) "Hide Server URL" else "Server URL")
+                        }
+                        TextButton(onClick = { showPasswordLogin = !showPasswordLogin }) {
+                            Text(if (showPasswordLogin) "Hide Password Login" else "Use Password")
+                        }
+                    }
+
+                    if (showServerField) {
+                        OutlinedTextField(
+                            value = serverUrl,
+                            onValueChange = { serverUrl = it },
+                            label = { Text("Backend Base URL") },
+                            placeholder = { Text("https://cc.emu.mywire.org") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (showPasswordLogin) {
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                        OutlinedTextField(
+                            value = username,
+                            onValueChange = { username = it; errorMessage = null },
+                            label = { Text("Username") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next)
+                        )
+
+                        OutlinedTextField(
+                            value = password,
+                            onValueChange = { password = it; errorMessage = null },
+                            label = { Text("Password") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            trailingIcon = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                        contentDescription = "Toggle password"
+                                    )
+                                }
+                            }
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                if (username.isBlank() || password.isBlank()) {
+                                    errorMessage = "Username and password are required"
+                                    return@OutlinedButton
+                                }
+                                if (showServerField && !apiClient.updateBaseUrl(serverUrl)) {
+                                    errorMessage = "Please enter a valid server URL"
+                                    return@OutlinedButton
+                                }
+                                isLoading = true
+                                errorMessage = null
+                                scope.launch {
+                                    when (val res = apiClient.safeCall { it.login(username.trim(), password) }) {
+                                        is ApiResult.Success -> {
+                                            apiClient.setAuthenticated(true)
+                                            isLoading = false
+                                            onLoginSuccess()
+                                        }
+                                        is ApiResult.Error -> {
+                                            isLoading = false
+                                            errorMessage = res.message
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isLoading,
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Sign In with Password")
+                            }
+                        }
                     }
                 }
             }

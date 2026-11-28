@@ -42,6 +42,9 @@ class ApiClient(context: Context) {
     )
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
     @Volatile
     private var retrofitApi: CcReminderApi = buildApi(_baseUrl.value)
 
@@ -66,6 +69,10 @@ class ApiClient(context: Context) {
         }
     }
 
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
     /**
      * Handles OAuth deep-link callbacks like:
      *   ccreminder://auth?token=<jwt>
@@ -73,6 +80,12 @@ class ApiClient(context: Context) {
      */
     fun handleAuthDeepLink(uri: android.net.Uri): Boolean {
         if (uri.scheme != "ccreminder" || uri.host != "auth") return false
+        _authError.value = null
+        val err = uri.getQueryParameter("error") ?: uri.getQueryParameter("message")
+        if (!err.isNullOrBlank()) {
+            _authError.value = err
+            return false
+        }
         val token = uri.getQueryParameter("token") ?: uri.getQueryParameter("access_token")
         if (!token.isNullOrBlank()) {
             bearerToken = token
